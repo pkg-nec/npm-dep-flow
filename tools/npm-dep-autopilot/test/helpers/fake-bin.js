@@ -8,9 +8,18 @@ const scripts = {
   'gh': `${header}
 fs.appendFileSync(path.join(state, 'gh-calls.log'), JSON.stringify(args) + '\\n')
 if (args[0] === 'auth') process.exit(fs.existsSync(path.join(state, 'gh-logged-out')) ? 1 : 0)
-if (args[0] === 'api') console.log('maw')
-if (args[0] === 'pr' && args[1] === 'list') console.log('[]')
-if (args[0] === 'pr' && args[1] === 'create') console.log('https://example.test/pull/1')
+const created = path.join(state, 'pr-created')
+const merged = path.join(state, 'pr-merged')
+const listCreated = process.env.FAKE_LIST_CREATED === '1'
+const prState = { state: fs.existsSync(merged) ? 'MERGED' : 'OPEN', isDraft: false, headRefOid: 'a'.repeat(40), mergeStateStatus: 'CLEAN', reviewDecision: null, isMergeQueueEnabled: false, commits: { totalCount: 1, nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] }, reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } }
+if (args[0] === 'api' && args[1] === 'graphql') console.log(JSON.stringify({ data: { repository: { pullRequest: prState } } }))
+else if (args[0] === 'api') console.log('maw')
+if (args[0] === 'pr' && args[1] === 'list') console.log(listCreated && fs.existsSync(created) && !fs.existsSync(merged) ? fs.readFileSync(created, 'utf8') : '[]')
+if (args[0] === 'pr' && args[1] === 'create') {
+  fs.writeFileSync(created, JSON.stringify([{ number: 1, headRefName: args[args.indexOf('--head') + 1], url: 'https://example.test/pull/1' }]))
+  console.log('https://example.test/pull/1')
+}
+if (args[0] === 'pr' && args[1] === 'merge') fs.writeFileSync(merged, '1')
 `,
   'npm-dep-upgrade-plan': `${header}
 const upgraded = fs.existsSync(path.join(state, 'upgraded'))
