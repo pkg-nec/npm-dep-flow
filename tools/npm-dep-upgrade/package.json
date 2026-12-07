@@ -1,6 +1,6 @@
 {
   "name": "npm-dep-upgrade",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "private": true,
   "type": "module",
   "bin": {
@@ -16,7 +16,7 @@
   "dependencies": {
     "@npmcli/arborist": "10.0.3",
     "@npmcli/config": "11.1.0",
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.2",
     "npm-registry-fetch": "20.0.1",
     "semver": "7.8.5"
   }
