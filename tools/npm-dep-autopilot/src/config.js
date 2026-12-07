@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { AutopilotError } from './errors.js'
 
-const TOP_KEYS = new Set(['repo', 'defaultBranch', 'pollIntervalSeconds', 'deadline', 'projects'])
+const TOP_KEYS = new Set(['repo', 'defaultBranch', 'pollIntervalSeconds', 'deadline', 'projects', 'autoMerge', 'mergeMethod'])
+const MERGE_METHODS = ['auto', 'squash', 'merge', 'rebase']
 const PROJECT_KEYS = new Set(['path', 'module', 'gitCommitArgs'])
 const MODULE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*$/
 const DEADLINE_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -74,10 +75,14 @@ export async function loadConfig(configPath) {
   if (!Number.isInteger(pollIntervalSeconds) || pollIntervalSeconds < 1) throw invalid('pollIntervalSeconds must be a positive integer')
   const deadline = data.deadline ?? '00:00'
   if (typeof deadline !== 'string' || !DEADLINE_PATTERN.test(deadline)) throw invalid('deadline must be HH:MM (24-hour)')
+  const autoMerge = data.autoMerge ?? false
+  if (typeof autoMerge !== 'boolean') throw invalid('autoMerge must be true or false')
+  const mergeMethod = data.mergeMethod ?? 'auto'
+  if (!MERGE_METHODS.includes(mergeMethod)) throw invalid(`mergeMethod must be one of ${MERGE_METHODS.join(', ')}`)
   if (!Array.isArray(data.projects) || data.projects.length === 0) throw invalid('projects must be a non-empty array')
 
   const seen = { modules: new Set(), paths: new Set() }
   const projects = data.projects.map((project, index) => validateProject(project, index, repo, seen))
 
-  return { repo, defaultBranch, pollIntervalSeconds, deadline, projects }
+  return { repo, defaultBranch, pollIntervalSeconds, deadline, autoMerge, mergeMethod, projects }
 }
