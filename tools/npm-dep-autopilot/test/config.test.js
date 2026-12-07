@@ -96,3 +96,30 @@ test('rejects a non-string module', () => assertRejects({ ...base(), projects: [
 test('rejects an unreadable file', async () => {
   await assert.rejects(loadConfig('/nonexistent/config.json'), AutopilotError)
 })
+
+test('autoMerge defaults to off and mergeMethod to auto', async () => {
+  const { file } = await writeConfig(base())
+  const config = await loadConfig(file)
+
+  assert.equal(config.autoMerge, false)
+  assert.equal(config.mergeMethod, 'auto')
+})
+
+test('accepts autoMerge with an explicit mergeMethod', async () => {
+  const { file } = await writeConfig({ ...base(), autoMerge: true, mergeMethod: 'squash' })
+  const config = await loadConfig(file)
+
+  assert.equal(config.autoMerge, true)
+  assert.equal(config.mergeMethod, 'squash')
+})
+
+test('accepts mergeMethod without autoMerge', async () => {
+  const { file } = await writeConfig({ ...base(), mergeMethod: 'merge' })
+  const config = await loadConfig(file)
+
+  assert.equal(config.autoMerge, false)
+  assert.equal(config.mergeMethod, 'merge')
+})
+
+test('rejects a non-boolean autoMerge', () => assertRejects({ ...base(), autoMerge: 'yes' }, /autoMerge/))
+test('rejects an unknown mergeMethod', () => assertRejects({ ...base(), mergeMethod: 'fast-forward' }, /mergeMethod/))

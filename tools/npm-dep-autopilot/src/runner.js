@@ -1,6 +1,7 @@
 import { debugLog } from './debug.js'
 import { AutopilotError, DeadlineReached } from './errors.js'
 import { ignoreRecord } from './ignores.js'
+import { chooseMethod, evaluateGate } from './merge-gate.js'
 import { prBody, prPlan } from './naming.js'
 import { drainCandidates, publishesImmediately, rankCandidates, SEVERITIES, skipKey } from './selector.js'
 
@@ -33,12 +34,78 @@ async function closeStalePrs({ git, gh, config, log }, open) {
   return { open: remaining, closed }
 }
 
+// Merges every open PR whose gate is satisfied; the rest keep waiting. Returns
+// the PRs still open and how many were merged or found already gone (a lagging
+// PR list can still show a merged PR). With more than one open PR it merges none. A failed merge is logged, not thrown: the
+// PR stays open and the next poll evaluates it again.
+async function mergeReadyPrs({ gh, config, log }, open, reported, confirmed) {
+  const remaining = []
+  let merged = 0
+  const logOnChange = (pr, line) => {
+    if (reported.get(pr.number) === line) return
+    reported.set(pr.number, line)
+    log(line)
+  }
+
+  // The app publishes one PR at a time, so several open ones mean the repository is not in the expected state; its owner resolves that, and nothing is merged meanwhile.
+  if (open.length > 1) {
+    confirmed.clear()
+    logOnChange({ number: 'multiple' }, `Not merging: ${open.length} open dependencies PRs (${open.map(pr => pr.url).join(', ')}); leave only one open so autopilot can merge it`)
+    return { open, merged: 0 }
+  }
+
+  for (const pr of open) {
+    // The label and author also match PRs a person opened by hand; only the app's own deps/* branches are merged.
+    if (!pr.headRefName.startsWith('deps/')) {
+      remaining.push(pr)
+      continue
+    }
+    const state = await gh.prState(pr.number)
+    if (state.state !== 'OPEN') {
+      merged += 1
+      continue
+    }
+
+    const { ready, reasons } = evaluateGate(state, config.defaultBranch)
+    if (!ready) {
+      confirmed.delete(pr.number)
+      logOnChange(pr, `PR ${pr.url} is not ready to merge: ${reasons.join('; ')}`)
+      remaining.push(pr)
+      continue
+    }
+
+    // Checks that register late (workflow_run, external CI) are missing from a first all-green read, so a PR must be ready for the same head on two consecutive polls.
+    if (confirmed.get(pr.number) !== state.headSha) {
+      confirmed.set(pr.number, state.headSha)
+      logOnChange(pr, `PR ${pr.url} is ready to merge; confirming on the next poll`)
+      remaining.push(pr)
+      continue
+    }
+
+    const method = chooseMethod(config.mergeMethod, state.commitCount)
+    try {
+      await gh.mergePr(pr.number, { method, sha: state.headSha })
+      log(`Merged PR ${pr.url} (${method})`)
+      merged += 1
+    }
+    catch (error) {
+      if (error instanceof DeadlineReached) throw error
+      logOnChange(pr, `Cannot merge PR ${pr.url}: ${error.message}`)
+      remaining.push(pr)
+    }
+  }
+  return { open: remaining, merged }
+}
+
 async function waitForOpenPrs(context, expectBranch) {
   const { git, gh, deadline, config, user, log } = context
   let expected = expectBranch
   let waited = false
   let failures = 0
   let lagPolls = 0
+  let stateFailures = 0
+  const reported = new Map()
+  const confirmed = new Map()
 
   for (;;) {
     let open = null
@@ -56,6 +123,21 @@ async function waitForOpenPrs(context, expectBranch) {
     }
 
     if (open && expected && open.some(pr => pr.headRefName === expected)) expected = null
+
+    if (open && config.autoMerge) {
+      try {
+        const result = await mergeReadyPrs(context, open, reported, confirmed)
+        open = result.open
+        stateFailures = 0
+        if (result.merged > 0) waited = true
+      }
+      catch (error) {
+        if (error instanceof DeadlineReached) throw error
+        stateFailures += 1
+        if (stateFailures >= MAX_POLL_FAILURES) throw new AutopilotError(`Cannot read PR state: ${error.message}`, 'GH_UNAVAILABLE')
+      }
+    }
+
     if (open && expected && lagPolls < MAX_LISTING_LAG_POLLS) {
       lagPolls += 1
       log(`Waiting for the new PR ${expected} to appear in the PR list`)
