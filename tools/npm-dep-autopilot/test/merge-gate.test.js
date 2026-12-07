@@ -5,6 +5,7 @@ import { chooseMethod, evaluateGate } from '../src/merge-gate.js'
 const readyState = (overrides = {}) => ({
   state: 'OPEN',
   headSha: 'abc123',
+  baseRef: 'main',
   draft: false,
   mergeState: 'CLEAN',
   reviewDecision: null,
@@ -17,11 +18,11 @@ const readyState = (overrides = {}) => ({
 })
 
 test('a fully satisfied PR is ready', () => {
-  assert.deepEqual(evaluateGate(readyState()), { ready: true, reasons: [] })
+  assert.deepEqual(evaluateGate(readyState(), 'main'), { ready: true, reasons: [] })
 })
 
 test('an approved PR is ready', () => {
-  assert.equal(evaluateGate(readyState({ reviewDecision: 'APPROVED' })).ready, true)
+  assert.equal(evaluateGate(readyState({ reviewDecision: 'APPROVED' }), 'main').ready, true)
 })
 
 const blockers = [
@@ -31,6 +32,8 @@ const blockers = [
   [{ checks: null }, 'has no checks'],
   [{ checks: 'PENDING' }, 'checks are still running'],
   [{ checks: 'EXPECTED' }, 'checks are still running'],
+  [{ checks: 'STALE' }, 'checks do not cover the head commit'],
+  [{ baseRef: 'release' }, 'targets release, not main'],
   [{ checks: 'FAILURE' }, 'a check failed'],
   [{ checks: 'ERROR' }, 'a check failed'],
   [{ mergeState: 'BLOCKED' }, 'merge state is BLOCKED'],
@@ -44,12 +47,12 @@ const blockers = [
 
 for (const [overrides, reason] of blockers) {
   test(`${JSON.stringify(overrides)} blocks the merge with "${reason}"`, () => {
-    assert.deepEqual(evaluateGate(readyState(overrides)), { ready: false, reasons: [reason] })
+    assert.deepEqual(evaluateGate(readyState(overrides), 'main'), { ready: false, reasons: [reason] })
   })
 }
 
 test('several blockers are all reported, in rule order', () => {
-  const result = evaluateGate(readyState({ draft: true, checks: 'FAILURE', unresolvedThreads: 1 }))
+  const result = evaluateGate(readyState({ draft: true, checks: 'FAILURE', unresolvedThreads: 1 }), 'main')
 
   assert.equal(result.ready, false)
   assert.deepEqual(result.reasons, ['is a draft', 'a check failed', '1 review thread is unresolved'])

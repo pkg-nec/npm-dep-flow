@@ -6,12 +6,13 @@ const PR_STATE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       state
       isDraft
       headRefOid
+      baseRefName
       mergeStateStatus
       reviewDecision
       isMergeQueueEnabled
       commits(last: 1) {
         totalCount
-        nodes { commit { statusCheckRollup { state } } }
+        nodes { commit { oid statusCheckRollup { state } } }
       }
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
@@ -20,6 +21,13 @@ const PR_STATE_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }`
+
+// The rollup of the last listed commit only counts when that commit is the head the merge will be pinned to.
+function checkState(pr) {
+  const last = pr.commits.nodes[0]?.commit
+  if (last && last.oid !== pr.headRefOid) return 'STALE'
+  return last?.statusCheckRollup?.state ?? null
+}
 
 const MERGE_FLAGS = { squash: '--squash', merge: '--merge', rebase: '--rebase' }
 
@@ -57,11 +65,12 @@ export function createGh({ run, repo, signal }) {
       return {
         state: pr.state,
         headSha: pr.headRefOid,
+        baseRef: pr.baseRefName,
         draft: pr.isDraft,
         mergeState: pr.mergeStateStatus,
         reviewDecision: pr.reviewDecision,
         commitCount: pr.commits.totalCount,
-        checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
+        checks: checkState(pr),
         unresolvedThreads: pr.reviewThreads.nodes.filter(thread => !thread.isResolved).length,
         threadsTruncated: pr.reviewThreads.pageInfo.hasNextPage,
         mergeQueue: pr.isMergeQueueEnabled,

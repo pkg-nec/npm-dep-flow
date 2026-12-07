@@ -78,12 +78,13 @@ function prResponse(overrides = {}) {
     state: 'OPEN',
     isDraft: false,
     headRefOid: 'abc123',
+    baseRefName: 'main',
     mergeStateStatus: 'CLEAN',
     reviewDecision: null,
     isMergeQueueEnabled: false,
     commits: {
       totalCount: 2,
-      nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }],
+      nodes: [{ commit: { oid: 'abc123', statusCheckRollup: { state: 'SUCCESS' } } }],
     },
     reviewThreads: {
       pageInfo: { hasNextPage: false },
@@ -101,6 +102,7 @@ test('prState reads one GraphQL query and normalizes the PR', async () => {
   assert.deepEqual(state, {
     state: 'OPEN',
     headSha: 'abc123',
+    baseRef: 'main',
     draft: false,
     mergeState: 'CLEAN',
     reviewDecision: null,
@@ -116,16 +118,23 @@ test('prState reads one GraphQL query and normalizes the PR', async () => {
   assert.ok(args.includes('owner={owner}'))
   assert.ok(args.includes('name={repo}'))
   const query = args.find(arg => arg.startsWith('query='))
-  for (const field of ['state', 'isDraft', 'headRefOid', 'mergeStateStatus', 'reviewDecision', 'isMergeQueueEnabled', 'totalCount', 'statusCheckRollup', 'reviewThreads(first: 100)', 'hasNextPage', 'isResolved']) {
+  for (const field of ['state', 'isDraft', 'headRefOid', 'baseRefName', 'oid', 'mergeStateStatus', 'reviewDecision', 'isMergeQueueEnabled', 'totalCount', 'statusCheckRollup', 'reviewThreads(first: 100)', 'hasNextPage', 'isResolved']) {
     assert.ok(query.includes(field), `query selects ${field}`)
   }
 })
 
 test('prState reports no checks when the commit has no rollup', async () => {
-  const response = prResponse({ commits: { totalCount: 1, nodes: [{ commit: { statusCheckRollup: null } }] } })
+  const response = prResponse({ commits: { totalCount: 1, nodes: [{ commit: { oid: 'abc123', statusCheckRollup: null } }] } })
   const { run } = fakeRun([{ code: 0, stdout: response, stderr: '' }])
 
   assert.equal((await createGh({ run, repo: '/repo' }).prState(7)).checks, null)
+})
+
+test('prState marks checks stale when the last commit is not the head', async () => {
+  const response = prResponse({ commits: { totalCount: 2, nodes: [{ commit: { oid: 'older', statusCheckRollup: { state: 'SUCCESS' } } }] } })
+  const { run } = fakeRun([{ code: 0, stdout: response, stderr: '' }])
+
+  assert.equal((await createGh({ run, repo: '/repo' }).prState(7)).checks, 'STALE')
 })
 
 test('prState flags a truncated thread list', async () => {

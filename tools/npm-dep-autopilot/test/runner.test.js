@@ -30,7 +30,7 @@ function reportFor(id, strategies = [WITHIN], commits = 1) {
   return upgradeReport({ id, actions, commits: Array.from({ length: commits }, (_, index) => ({ hash: `h${index}`, subject: `s${id}.${index}` })) })
 }
 
-const readyState = { state: 'OPEN', headSha: 'sha1', draft: false, mergeState: 'CLEAN', reviewDecision: null, commitCount: 1, checks: 'SUCCESS', unresolvedThreads: 0, threadsTruncated: false, mergeQueue: false }
+const readyState = { state: 'OPEN', headSha: 'sha1', baseRef: 'main', draft: false, mergeState: 'CLEAN', reviewDecision: null, commitCount: 1, checks: 'SUCCESS', unresolvedThreads: 0, threadsTruncated: false, mergeQueue: false }
 
 function makeEnv({ rows = {}, openPrs = [[]], upgrade, rebase = [true], newCommits = [false], dirty = false, onWork = false, sleep, commits = {}, strategies = {}, keepFindings = false, runConfig = config, loadIgnores, based = {}, closeFails = [], prStates = {}, mergeFails = [] } = {}) {
   const events = []
@@ -650,7 +650,7 @@ test('a ready one-commit PR is squashed, then the app syncs and works again', as
   assert.equal(await env.run(), 'done')
   assert.deepEqual(mergeEvents(env), ['merge:1:squash:sha1'])
   assert.ok(env.logs.includes('Merged PR u1 (squash)'))
-  assert.deepEqual(env.sleeps, [])
+  assert.deepEqual(env.sleeps, [60000])
   assert.equal(env.events.filter(event => event === 'syncDefault').length, 2)
   assert.ok(env.events.indexOf('merge:1:squash:sha1') < env.events.lastIndexOf('syncDefault'))
 })
@@ -673,13 +673,13 @@ test('an explicit mergeMethod overrides the commit count', async () => {
 })
 
 test('a not-ready PR is logged once per reason while it waits', async () => {
-  const states = [{ checks: 'PENDING' }, { checks: 'PENDING' }, { checks: 'FAILURE' }, {}]
+  const states = [{ checks: 'PENDING' }, { checks: 'PENDING' }, { checks: 'FAILURE' }, {}, {}]
   const env = makeEnv({ openPrs: [[depsPr]], prStates: { 1: states }, runConfig: autoConfig })
 
   assert.equal(await env.run(), 'done')
   assert.deepEqual(notReadyLogs(env), ['PR u1 is not ready to merge: checks are still running', 'PR u1 is not ready to merge: a check failed'])
   assert.deepEqual(mergeEvents(env), ['merge:1:squash:sha1'])
-  assert.equal(env.sleeps.length, 3)
+  assert.equal(env.sleeps.length, 4)
 })
 
 for (const [name, blocker] of [['unresolved review threads', { unresolvedThreads: 1 }], ['a truncated thread list', { threadsTruncated: true }], ['no checks', { checks: null }]]) {
@@ -694,8 +694,8 @@ for (const [name, blocker] of [['unresolved review threads', { unresolvedThreads
 
 test('a PR the lagging list still shows after its merge is not merged twice', async () => {
   const env = makeEnv({
-    openPrs: [[depsPr, otherDepsPr], [depsPr, otherDepsPr]],
-    prStates: { 1: [{}, { state: 'MERGED' }], 2: [{ checks: 'PENDING' }, {}] },
+    openPrs: [[depsPr, otherDepsPr]],
+    prStates: { 1: [{}, {}, { state: 'MERGED' }], 2: [{ checks: 'PENDING' }, { checks: 'PENDING' }, {}, {}] },
     runConfig: autoConfig,
   })
 
@@ -719,4 +719,47 @@ test('five consecutive PR state failures are fatal', async () => {
 
   await assert.rejects(env.run(), { code: 'GH_UNAVAILABLE' })
   assert.equal(env.sleeps.length, 4)
+})
+
+const foreignPr = { number: 3, headRefName: 'feature/by-hand', url: 'u3' }
+
+test('a labelled PR that is not an autopilot deps branch is waited on, never merged', async () => {
+  const env = makeEnv({ openPrs: [[foreignPr], []], runConfig: autoConfig })
+
+  assert.equal(await env.run(), 'done')
+  assert.equal(env.events.some(event => event.startsWith('state:') || event.startsWith('merge:')), false)
+})
+
+test('a deps PR that targets another base branch is never merged', async () => {
+  const env = makeEnv({ openPrs: [[depsPr], []], prStates: { 1: [{ baseRef: 'release' }] }, runConfig: autoConfig })
+
+  assert.equal(await env.run(), 'done')
+  assert.deepEqual(mergeEvents(env), [])
+  assert.deepEqual(notReadyLogs(env), ['PR u1 is not ready to merge: targets release, not main'])
+})
+
+test('checks that do not cover the head commit prevent a merge', async () => {
+  const env = makeEnv({ openPrs: [[depsPr], []], prStates: { 1: [{ checks: 'STALE' }] }, runConfig: autoConfig })
+
+  await env.run()
+
+  assert.deepEqual(mergeEvents(env), [])
+})
+
+test('a PR must be ready on two consecutive polls before it is merged', async () => {
+  const env = makeEnv({ openPrs: [[depsPr]], prStates: { 1: [{}, { checks: 'PENDING' }, {}, {}] }, runConfig: autoConfig })
+
+  assert.equal(await env.run(), 'done')
+  assert.deepEqual(mergeEvents(env), ['merge:1:squash:sha1'])
+  assert.equal(env.sleeps.length, 3)
+  assert.ok(env.logs.includes('PR u1 is ready to merge; confirming on the next poll'))
+})
+
+test('a push between two ready polls restarts the confirmation and the merge is pinned to the new head', async () => {
+  const env = makeEnv({ openPrs: [[depsPr]], prStates: { 1: [{}, { headSha: 'sha2' }, { headSha: 'sha2' }] }, runConfig: autoConfig })
+
+  await env.run()
+
+  assert.deepEqual(mergeEvents(env), ['merge:1:squash:sha2'])
+  assert.equal(env.sleeps.length, 2)
 })
