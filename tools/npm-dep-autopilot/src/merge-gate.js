@@ -6,6 +6,7 @@ const REVIEW_REASONS = {
 function checkReason(checks) {
   if (checks === null) return 'has no checks'
   if (checks === 'SUCCESS') return null
+  if (checks === 'STALE') return 'checks do not cover the head commit'
   if (checks === 'PENDING' || checks === 'EXPECTED') return 'checks are still running'
   return 'a check failed'
 }
@@ -23,10 +24,11 @@ function threadReason({ unresolvedThreads, threadsTruncated }) {
   return null
 }
 
-export function evaluateGate(state) {
+export function evaluateGate(state, defaultBranch) {
   const reasons = [
     state.state === 'OPEN' ? null : 'is not open',
     state.draft ? 'is a draft' : null,
+    state.baseRef === defaultBranch ? null : `targets ${state.baseRef}, not ${defaultBranch}`,
     state.mergeQueue ? 'the repository uses a merge queue' : null,
     checkReason(state.checks),
     mergeStateReason(state.mergeState),

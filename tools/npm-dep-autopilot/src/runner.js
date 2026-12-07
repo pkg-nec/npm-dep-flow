@@ -38,7 +38,7 @@ async function closeStalePrs({ git, gh, config, log }, open) {
 // the PRs still open and how many were merged or found already gone (a lagging
 // PR list can still show a merged PR). A failed merge is logged, not thrown: the
 // PR stays open and the next poll evaluates it again.
-async function mergeReadyPrs({ gh, config, log }, open, reported) {
+async function mergeReadyPrs({ gh, config, log }, open, reported, confirmed) {
   const remaining = []
   let merged = 0
   const logOnChange = (pr, line) => {
@@ -48,15 +48,29 @@ async function mergeReadyPrs({ gh, config, log }, open, reported) {
   }
 
   for (const pr of open) {
+    // The label and author also match PRs a person opened by hand; only the app's own deps/* branches are merged.
+    if (!pr.headRefName.startsWith('deps/')) {
+      remaining.push(pr)
+      continue
+    }
     const state = await gh.prState(pr.number)
     if (state.state !== 'OPEN') {
       merged += 1
       continue
     }
 
-    const { ready, reasons } = evaluateGate(state)
+    const { ready, reasons } = evaluateGate(state, config.defaultBranch)
     if (!ready) {
+      confirmed.delete(pr.number)
       logOnChange(pr, `PR ${pr.url} is not ready to merge: ${reasons.join('; ')}`)
+      remaining.push(pr)
+      continue
+    }
+
+    // Checks that register late (workflow_run, external CI) are missing from a first all-green read, so a PR must be ready for the same head on two consecutive polls.
+    if (confirmed.get(pr.number) !== state.headSha) {
+      confirmed.set(pr.number, state.headSha)
+      logOnChange(pr, `PR ${pr.url} is ready to merge; confirming on the next poll`)
       remaining.push(pr)
       continue
     }
@@ -84,6 +98,7 @@ async function waitForOpenPrs(context, expectBranch) {
   let lagPolls = 0
   let stateFailures = 0
   const reported = new Map()
+  const confirmed = new Map()
 
   for (;;) {
     let open = null
@@ -104,7 +119,7 @@ async function waitForOpenPrs(context, expectBranch) {
 
     if (open && config.autoMerge) {
       try {
-        const result = await mergeReadyPrs(context, open, reported)
+        const result = await mergeReadyPrs(context, open, reported, confirmed)
         open = result.open
         stateFailures = 0
         if (result.merged > 0) waited = true

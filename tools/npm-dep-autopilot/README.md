@@ -114,14 +114,16 @@ npm-dep-autopilot --config ./autopilot.json --ignore :a1b2c3d
 
 By default autopilot only proposes fixes: a person merges each pull request. Set `"autoMerge": true` to let it ship them instead. This is meant for repositories whose unit and end-to-end tests are trusted to catch a breaking upgrade.
 
-On every poll, each open dependencies PR is read in one `gh api graphql` call and is merged only when **all** of these hold:
+On every poll, each open dependencies PR on a `deps/*` branch (a labelled PR a person opened by hand is only waited on) is read in one `gh api graphql` call and is merged only when **all** of these hold:
 
-- it is open and not a draft;
-- the head commit has at least one check and every check, required or not, has passed (a PR with no checks is never merged; pending checks mean wait);
+- it is open, not a draft, and targets `defaultBranch`;
+- the head commit has at least one check and every check, required or not, has passed, with skipped and neutral checks counting as passed (a PR with no checks is never merged; pending checks mean wait; checks must belong to the head commit itself);
 - GitHub reports the merge state as `CLEAN`, so every branch protection requirement is met;
 - the review decision is `APPROVED`, or the repository requires no review;
-- every review thread is resolved (more than 100 threads counts as unresolved);
+- every review thread is resolved, outdated threads included (more than 100 threads counts as unresolved);
 - the repository does not use a merge queue (merge queues are not supported; such a PR stays open).
+
+The PR must pass these gates for the same head commit on **two consecutive polls** before it is merged (the first logs `PR <url> is ready to merge; confirming on the next poll`), so checks that register a moment late are less likely to be missed. This is a mitigation, not a guarantee: mark the checks you depend on as required in branch protection, so GitHub itself withholds a `CLEAN` state until they have run.
 
 When a PR is not ready, the app logs `PR <url> is not ready to merge: <reasons>` once per distinct set of reasons and keeps waiting; it never closes or changes the PR, so a failing check is left for a person.
 
