@@ -692,16 +692,21 @@ for (const [name, blocker] of [['unresolved review threads', { unresolvedThreads
   })
 }
 
-test('a PR the lagging list still shows after its merge is not merged twice', async () => {
-  const env = makeEnv({
-    openPrs: [[depsPr, otherDepsPr]],
-    prStates: { 1: [{}, {}, { state: 'MERGED' }], 2: [{ checks: 'PENDING' }, { checks: 'PENDING' }, {}, {}] },
-    runConfig: autoConfig,
-  })
+test('a listed PR that is already merged is not merged again', async () => {
+  const env = makeEnv({ openPrs: [[depsPr], []], prStates: { 1: [{ state: 'MERGED' }] }, runConfig: autoConfig })
 
   assert.equal(await env.run(), 'done')
-  assert.deepEqual(mergeEvents(env), ['merge:1:squash:sha1', 'merge:2:squash:sha1'])
-  assert.equal(env.logs.filter(line => line === 'Merged PR u1 (squash)').length, 1)
+  assert.deepEqual(mergeEvents(env), [])
+  assert.equal(env.logs.some(line => line.startsWith('Merged PR')), false)
+})
+
+test('more than one open dependencies PR merges none, logged once, until a single one remains', async () => {
+  const env = makeEnv({ openPrs: [[depsPr, otherDepsPr], [depsPr, otherDepsPr], [depsPr]], runConfig: autoConfig })
+
+  assert.equal(await env.run(), 'done')
+  assert.equal(env.events.filter(event => event.startsWith('state:')).length, 2)
+  assert.deepEqual(mergeEvents(env), ['merge:1:squash:sha1'])
+  assert.deepEqual(env.logs.filter(line => line.startsWith('Not merging')), ['Not merging: 2 open dependencies PRs (u1, u2); leave only one open so autopilot can merge it'])
 })
 
 test('a merge failure keeps the PR open, is logged once, and is retried', async () => {

@@ -125,6 +125,8 @@ On every poll, each open dependencies PR on a `deps/*` branch (a labelled PR a p
 
 The PR must pass these gates for the same head commit on **two consecutive polls** before it is merged (the first logs `PR <url> is ready to merge; confirming on the next poll`), so checks that register a moment late are less likely to be missed. This is a mitigation, not a guarantee: mark the checks you depend on as required in branch protection, so GitHub itself withholds a `CLEAN` state until they have run.
 
+Autopilot publishes one PR at a time, so when **more than one** labelled dependencies PR is open it merges none, logs `Not merging: <n> open dependencies PRs (<urls>); leave only one open so autopilot can merge it` once, and keeps waiting. The repository's owner has to close or merge the extras; a single PR is then handled normally.
+
 When a PR is not ready, the app logs `PR <url> is not ready to merge: <reasons>` once per distinct set of reasons and keeps waiting; it never closes or changes the PR, so a failing check is left for a person.
 
 - **No bypass.** The merge never uses `--admin` or `--auto`, and the gates above are checked by autopilot itself, so a token that is allowed to bypass branch protection still merges nothing that does not satisfy them.

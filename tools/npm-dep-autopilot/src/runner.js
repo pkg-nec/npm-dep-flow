@@ -36,7 +36,7 @@ async function closeStalePrs({ git, gh, config, log }, open) {
 
 // Merges every open PR whose gate is satisfied; the rest keep waiting. Returns
 // the PRs still open and how many were merged or found already gone (a lagging
-// PR list can still show a merged PR). A failed merge is logged, not thrown: the
+// PR list can still show a merged PR). With more than one open PR it merges none. A failed merge is logged, not thrown: the
 // PR stays open and the next poll evaluates it again.
 async function mergeReadyPrs({ gh, config, log }, open, reported, confirmed) {
   const remaining = []
@@ -45,6 +45,13 @@ async function mergeReadyPrs({ gh, config, log }, open, reported, confirmed) {
     if (reported.get(pr.number) === line) return
     reported.set(pr.number, line)
     log(line)
+  }
+
+  // The app publishes one PR at a time, so several open ones mean the repository is not in the expected state; its owner resolves that, and nothing is merged meanwhile.
+  if (open.length > 1) {
+    confirmed.clear()
+    logOnChange({ number: 'multiple' }, `Not merging: ${open.length} open dependencies PRs (${open.map(pr => pr.url).join(', ')}); leave only one open so autopilot can merge it`)
+    return { open, merged: 0 }
   }
 
   for (const pr of open) {
