@@ -43,6 +43,8 @@ Progress lines go to stdout.
   "defaultBranch": "main",
   "pollIntervalSeconds": 60,
   "deadline": "00:00",
+  "autoMerge": false,
+  "mergeMethod": "auto",
   "projects": [
     { "path": "apps/web", "module": "web", "gitCommitArgs": ["--no-verify"] },
     { "path": "apps/api", "module": "api", "gitCommitArgs": ["--no-verify"] }
@@ -56,6 +58,8 @@ Progress lines go to stdout.
 | `defaultBranch` | Branch that pull requests target and the app syncs to | required |
 | `pollIntervalSeconds` | How often an open pull request is checked | `60` |
 | `deadline` | Local time of day (`HH:MM`) at which a running instance abandons its work and exits | `00:00` |
+| `autoMerge` | Merge the app's own pull requests once every gate is satisfied; see [Merging automatically](#merging-automatically) | `false` |
+| `mergeMethod` | How a ready pull request is merged: `auto` (squash when it has one commit, a merge commit when it has several), `squash`, `merge` or `rebase`. Has no effect unless `autoMerge` is on | `auto` |
 | `projects[].path` | Project directory relative to `repo` | required |
 | `projects[].module` | Module name used in commit subjects, branches and PR titles; letters, digits, `.`, `_`, `-` only (it becomes part of a Git branch name). Use `""` for no module; at most one project can | required |
 | `projects[].gitCommitArgs` | Git arguments forwarded to `npm-dep-upgrade` (for example `--no-verify`) | `[]` |
@@ -66,7 +70,7 @@ Project order is priority order. Unknown keys, invalid values, duplicate modules
 
 1. **Guards.** Take a single-instance lock; if another instance is running, exit 0. Require an active `gh` login, otherwise exit 1.
 2. **Sync.** Fetch, require a clean clone, reset the default branch to `origin/<default>` and delete local `deps/*` branches. If a previous run was interrupted on its work branch (`deps/wip`), that unfinished work is discarded first.
-3. **Wait.** While pull requests labelled `dependencies` and authored by the logged-in user are open, check them every `pollIntervalSeconds`. Each check fetches first; a PR whose branch no longer contains the tip of `origin/<default>` (another merge moved the default branch) is closed with a comment, its branch is deleted on origin, and the app logs `Closed stale PR <url>: <branch> is behind <default>`. A PR whose branch is missing on origin is left alone. When none is open (merged, closed, or closed as stale), sync again and continue.
+3. **Wait.** While pull requests labelled `dependencies` and authored by the logged-in user are open, check them every `pollIntervalSeconds`. Each check fetches first; a PR whose branch no longer contains the tip of `origin/<default>` (another merge moved the default branch) is closed with a comment, its branch is deleted on origin, and the app logs `Closed stale PR <url>: <branch> is behind <default>`. A PR whose branch is missing on origin is left alone. With `autoMerge` on, each remaining PR that passes every [merge gate](#merging-automatically) is merged right away and logged as `Merged PR <url> (<method>)`. When none is open (merged, closed, or closed as stale), sync again and continue.
 4. **Work.** Run `npm-dep-upgrade-plan` for every project in order. Severities are tried in the order critical, high, moderate, low. Only findings with `resolution: complete` count. Within a severity, Angular toolchain is fixed first, then Angular runtime, then parent upgrades, then within-range updates (ties go to project order). A finding that fails to upgrade is skipped for the rest of the process. Findings [ignored](#ignoring-a-finding) are never selected; once per work cycle in which at least one stored ignore matched, the app logs `Ignoring 2 finding(s): web:a1b2c3d (brace-expansion@5.0.9), api:4c5b6a7 (...)`. The line is not limited to the severity or module that publishes, so it also appears on a cycle that publishes nothing.
 5. **Publish.** Fetch; if the default branch has new commits, rebase, and if the rebase fails abandon the unmerged commits and restart from step 2. Then create the `dependencies` label if needed, push (with `--force-with-lease`, because `deps/*` branch names belong to the app and may be reused after an earlier PR) and open the PR. Go back to step 3, which also waits until the new PR shows up in the PR list so a lagging list cannot trigger a second PR.
 6. **Exit.** Exit 0 when no completely solvable finding is left, or when `deadline` passes (running child processes and their process groups are stopped (SIGTERM, then SIGKILL after 5 seconds; `taskkill /T /F` on Windows) and local work is abandoned; open pull requests carry over to the next run).
@@ -82,7 +86,7 @@ With an empty module the `<module>` part is dropped everywhere: titles and commi
 
 Critical findings and Angular bumps get one PR each. High, moderate and low fixes drain a module: after the first fix the app keeps taking non-Angular complete findings of the same severity from the same module, then opens one PR. A finding that mixes an Angular action with other actions is published as the Angular bump, with its other commits in the same PR.
 
-A rebase that applies cleanly is not re-verified: the lockfile and manifest are taken as the rebased result, so review the PR before merging as usual.
+A rebase that applies cleanly is not re-verified: the lockfile and manifest are taken as the rebased result, so review the PR before merging as usual (unless `autoMerge` is on, in which case the gates below decide).
 
 Each line of a pull request body ends with the finding's seven-digit ID, for example `- deps(web): bump foo from 2.1.0 to 2.4.1 (a1b2c3d)`; titles and branch names are unchanged.
 
@@ -105,6 +109,27 @@ npm-dep-autopilot --config ./autopilot.json --ignore :a1b2c3d
 - Entries never expire. They are stored per clone in `$XDG_CACHE_HOME/npm-dep-autopilot/ignored-<digest>.json` (default `~/.cache/npm-dep-autopilot/`), where `<digest>` is the SHA-256 of the JSON-encoded `repo` value. Outside the clone, they survive the resets and branch deletions the app performs.
 - The only way to remove an ignore is `--clear-cache`, and it is all-or-nothing: with `--config` it removes that clone's ignores (and the analysis caches), alone it removes every clone's. `--ignore` cannot be combined with `--clear-cache`.
 - If the store cannot be read, the run continues with no ignored findings and logs one warning, repeated only if a later read succeeds and then fails again: `Cannot read the ignore store <path>; continuing with no ignored findings`. The consequence is visible: the breaking upgrade is attempted again and lands in the next pull request. Treat the warning as the signal to add the ignore again.
+
+## Merging automatically
+
+By default autopilot only proposes fixes: a person merges each pull request. Set `"autoMerge": true` to let it ship them instead. This is meant for repositories whose unit and end-to-end tests are trusted to catch a breaking upgrade.
+
+On every poll, each open dependencies PR is read in one `gh api graphql` call and is merged only when **all** of these hold:
+
+- it is open and not a draft;
+- the head commit has at least one check and every check, required or not, has passed (a PR with no checks is never merged; pending checks mean wait);
+- GitHub reports the merge state as `CLEAN`, so every branch protection requirement is met;
+- the review decision is `APPROVED`, or the repository requires no review;
+- every review thread is resolved (more than 100 threads counts as unresolved);
+- the repository does not use a merge queue (merge queues are not supported; such a PR stays open).
+
+When a PR is not ready, the app logs `PR <url> is not ready to merge: <reasons>` once per distinct set of reasons and keeps waiting; it never closes or changes the PR, so a failing check is left for a person.
+
+- **No bypass.** The merge never uses `--admin` or `--auto`, and the gates above are checked by autopilot itself, so a token that is allowed to bypass branch protection still merges nothing that does not satisfy them.
+- **Pinned commit.** The merge uses `--match-head-commit` with the commit that was checked. If someone pushes in between, `gh` refuses, the app logs `Cannot merge PR <url>: <message>` (once per distinct message) and tries again on the next poll. The same happens when the repository disallows the chosen `mergeMethod`.
+- **Branch cleanup** is left to the repository's own "Automatically delete head branches" setting; autopilot does not delete the remote branch.
+- **Ignoring findings.** With `autoMerge` on, a breaking PR can land before anyone sees it. Add `--ignore` for a finding before closing its PR, and rely on your tests and branch protection as the real safety net.
+- The token that `gh` uses needs permission to merge pull requests.
 
 ## Scheduling with cron
 
