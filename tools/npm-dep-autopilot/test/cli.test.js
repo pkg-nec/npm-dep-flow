@@ -454,3 +454,21 @@ test('--ignore records the stored entries for debugging', { skip: !posix }, asyn
   assert.equal(code, 0, stderr)
   assert.match(stderr, /^\[npm-dep-autopilot debug\] ignores web:a1b2c3d addedAt=\d{4}-\d\d-\d\dT[\d:.]+Z$/m)
 })
+
+test('autoMerge merges the created PR with a pinned head and no bypass', { skip: !posix, timeout: 60000 }, async () => {
+  const { fakes, repos, env } = scenario()
+  const { code, stdout, stderr } = await runCli(['--config', await writeConfig(repos, { autoMerge: true })], { ...env, FAKE_LIST_CREATED: '1' })
+  const merge = ghCalls(fakes).find(call => call[0] === 'pr' && call[1] === 'merge')
+
+  assert.equal(code, 0, stderr)
+  assert.match(stdout, /Merged PR https:\/\/example\.test\/pull\/1 \(squash\)/)
+  assert.deepEqual(merge, ['pr', 'merge', '1', '--squash', '--match-head-commit', 'a'.repeat(40)])
+})
+
+test('without autoMerge the created PR is never merged', { skip: !posix, timeout: 60000 }, async () => {
+  const { fakes, repos, env } = scenario()
+  const { code, stderr } = await runCli(['--config', await writeConfig(repos)], env)
+
+  assert.equal(code, 0, stderr)
+  assert.equal(ghCalls(fakes).some(call => call[1] === 'merge' || call[1] === 'graphql'), false)
+})
