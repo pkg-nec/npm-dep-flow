@@ -99,3 +99,12 @@ export function shadowedTarget() {
   }
   return s
 }
+// As above, but the consumer also depends on a helper that shares the root copy, so an override scoped to the consumer
+// restates the helper's edge as well without moving it.
+export function overrideSpillover() {
+  const s = shadowedTarget()
+  s.packages['e2e-consumer']['1.0.0'].manifest.dependencies['e2e-helper'] = '^1.0.0'
+  s.packages['e2e-helper'] = { '1.0.0': { manifest: leaf('e2e-helper', '1.0.0', { dependencies: { [target]: '^6.0.8' } }), releasedAt: ago(20) } }
+  s.relock['node_modules/e2e-helper/node_modules/e2e-target'] = null
+  return s
+}

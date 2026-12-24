@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createProject } from './helpers/project.js'
-import { transitive, shared, separate, ancestor, sharedAncestry, parentVersions, repeated, existingOverride, shadowedTarget } from './fixtures/catalog.js'
+import { transitive, shared, separate, ancestor, sharedAncestry, parentVersions, repeated, existingOverride, shadowedTarget, overrideSpillover } from './fixtures/catalog.js'
 import { plan, runUpgrade, assertSuccess, assertResolved, assertUnchanged } from './helpers/runner.js'
 
 export async function apply(t, s, runtime = {}) {
@@ -35,6 +35,11 @@ test('a nested copy shadowing the already-installed safe release resolves to tha
   const f = await apply(t, shadowedTarget())
   await assertResolved(f, 'node_modules/e2e-consumer', 'e2e-target', '6.0.12')
   await assertResolved(f, 'node_modules/e2e-sibling', 'e2e-target', '6.0.12')
+})
+test('a consumer-scoped override may restate a descendant edge that already resolves to the target', async (t) => {
+  const f = await apply(t, overrideSpillover())
+  await assertResolved(f, 'node_modules/e2e-consumer', 'e2e-target', '6.0.12')
+  await assertResolved(f, 'node_modules/e2e-helper', 'e2e-target', '6.0.12')
 })
 test('T09 shared ancestry with 2048 routes upgrades without expanding every route', async (t) => {
   const f = await apply(t, sharedAncestry())

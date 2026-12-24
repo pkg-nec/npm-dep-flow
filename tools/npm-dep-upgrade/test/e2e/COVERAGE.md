@@ -16,6 +16,7 @@ The committed catalog and its final addendum define the inputs and expected beha
 | T07 | `transitive.test.js`: separate eligible and pinned copies, root7 unchanged, remaining finding; `ineligible.test.js`: pinned selector |
 | T09 regression | `transitive.test.js`: 25 package nodes with 2,048 ancestry routes upgrade through an immediate-parent scope, remove the temporary override, and reproduce the committed lockfile |
 | Shadowing nested copy regression | `transitive.test.js`: a consumer's nested copy with its own dependency, relocked under the safe release already at the root, resolves to that root copy instead of staying invalid |
+| Override spillover regression | `transitive.test.js`: an override scoped to the consumer also restates its dependency's edge into the root safe copy; the upgrade proceeds because that dependency does not move |
 | O01, O02 | `transitive.test.js`: original override bytes retained; `ineligible.test.js`: conflicting policy |
 | O03 | `compatibility.test.js` / `runner.js`: real npm12/11 EOVERRIDE without dot or with conflicting dot, followed by successful approved rule |
 | O04 | `recovery.test.js`: real cleanup install followed by deterministic reverted-result injection |
