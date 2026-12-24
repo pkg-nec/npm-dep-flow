@@ -22,6 +22,23 @@ export async function createProject(scenario, runtime, t) {
     await writeFile(path.join(f.root, 'package.json'), JSON.stringify(scenario.manifest, null, 2) + '\n')
     await writeFile(path.join(f.root, '.npmrc'), `registry=${registry.url}\nmin-release-age=7\naudit=false\nfund=false\n`)
     await checked(f, 'npm', ['install', '--ignore-scripts', '--no-audit', `--lockfile-version=${runtime.lockfileVersion || 3}`])
+    // A project's history can leave an older nested copy under a newer shared one, a layout a single install dedupes away.
+    // Relocking rewrites the named lockfile entries from the full catalog (null removes one) and reinstalls exactly that.
+    if (scenario.relock) {
+      registry.setPhase('relock')
+      const lockPath = path.join(f.root, 'package-lock.json'), lock = JSON.parse(await readFile(lockPath, 'utf8'))
+      for (const [location, spec] of Object.entries(scenario.relock)) {
+        if (spec === null) {
+          delete lock.packages[location]
+          continue
+        }
+        const at = spec.lastIndexOf('@'), version = spec.slice(at + 1), m = (await (await fetch(`${registry.url}/${spec.slice(0, at)}`)).json()).versions[version]
+        lock.packages[location] = { version, resolved: m.dist.tarball, integrity: m.dist.integrity, ...(m.dependencies ? { dependencies: m.dependencies } : {}), ...(m.scripts?.postinstall ? { hasInstallScript: true } : {}) }
+      }
+      await writeFile(lockPath, JSON.stringify(lock, null, 2) + '\n')
+      await rm(path.join(scratch, 'npm-cache'), { recursive: true, force: true })
+      await checked(f, 'npm', ['ci', '--ignore-scripts', '--no-audit'])
+    }
     await checked(f, 'git', ['init', '-b', 'fixture'], f.repoRoot)
     await checked(f, 'git', ['config', 'user.name', 'Fixture'], f.repoRoot)
     await checked(f, 'git', ['config', 'user.email', 'fixture@example.invalid'], f.repoRoot)

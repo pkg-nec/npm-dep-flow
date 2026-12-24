@@ -120,6 +120,15 @@ export function choiceSatisfied(current, choice, item, semver) {
   })
 }
 
+// npm keeps an ancestor copy that satisfies a restated requirement but will not dedupe a nearer copy that shadows it when
+// that copy has dependencies under a different override set, so the selected consumer stays on its invalid copy. These
+// are the copies a selected consumer still reaches through an invalid edge and nothing else reaches.
+export function shadowingCopies(after, choice) {
+  const selected = new Set(choice.affectedConsumers.map(key))
+  const stuck = new Set(after.edges.filter(e => selected.has(key(e)) && e.to !== null && e.valid === false).map(e => e.to))
+  return [...stuck].filter(location => after.edges.every(e => e.to !== location || selected.has(key(e)))).sort()
+}
+
 function mergeRule(base, route, name, version, nodes, rootEdges, semver) {
   const location = route[0], n = nodes.get(location), selector = `${n.name}@${n.version}`
   const old = base[selector]
@@ -314,6 +323,18 @@ export async function resolveRequest(request) {
     }
     await writeFile(path.join(request.root, 'package.json'), JSON.stringify(mutation))
     let arb = new Arborist(opts), tree = await arb.buildIdealTree()
+    const shadowing = shadowingCopies(graph(tree), choice)
+    if (shadowing.length) {
+      // Without the shadowing copies npm resolves the selected consumers again, here to the copy it chose to keep.
+      arb = new Arborist(opts)
+      const virtual = await arb.loadVirtual()
+      for (const location of shadowing) {
+        const node = virtual.inventory.get(location)
+        if (node) node.parent = null
+      }
+      arb.virtualTree = virtual
+      tree = await arb.buildIdealTree()
+    }
     await tree.meta.save()
     await writeFile(path.join(request.root, 'package.json'), finalManifest)
     arb = new Arborist(opts)
