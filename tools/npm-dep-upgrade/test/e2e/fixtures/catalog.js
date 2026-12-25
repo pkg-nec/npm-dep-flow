@@ -82,3 +82,29 @@ export function supporting(twoCopies = false) {
   }
   return s
 }
+// A consumer keeps its old nested copy while a sibling's newer release installs the safe release at the root. The target
+// has a dependency of its own, so npm will not dedupe the nested copy under the consumer's override set by itself.
+export function shadowedTarget() {
+  const s = base({ dependencies: { 'e2e-consumer': '^1.0.0', 'e2e-sibling': '^1.0.0' } }, { [target]: versions() })
+  for (const p of Object.values(s.packages[target])) p.manifest.dependencies = { 'e2e-entities': '^1.0.0' }
+  s.packages['e2e-entities'] = { '1.0.0': { manifest: leaf('e2e-entities', '1.0.0'), releasedAt: ago(20) } }
+  s.packages['e2e-consumer'] = { '1.0.0': { manifest: leaf('e2e-consumer', '1.0.0', { dependencies: { [target]: '^6.0.8' } }), releasedAt: ago(20) } }
+  s.packages['e2e-sibling'] = {
+    '1.0.0': { manifest: leaf('e2e-sibling', '1.0.0', { dependencies: { [target]: '^7.0.0' } }), releasedAt: ago(20) },
+    '1.0.1': { manifest: leaf('e2e-sibling', '1.0.1', { dependencies: { [target]: '6.0.12' } }), releasedAt: ago(20), seed: false },
+  }
+  s.relock = {
+    'node_modules/e2e-sibling': 'e2e-sibling@1.0.1', 'node_modules/e2e-sibling/node_modules/e2e-target': null,
+    'node_modules/e2e-consumer/node_modules/e2e-target': `${target}@6.0.9`, [`node_modules/${target}`]: `${target}@6.0.12`,
+  }
+  return s
+}
+// As above, but the consumer also depends on a helper that shares the root copy, so an override scoped to the consumer
+// restates the helper's edge as well without moving it.
+export function overrideSpillover() {
+  const s = shadowedTarget()
+  s.packages['e2e-consumer']['1.0.0'].manifest.dependencies['e2e-helper'] = '^1.0.0'
+  s.packages['e2e-helper'] = { '1.0.0': { manifest: leaf('e2e-helper', '1.0.0', { dependencies: { [target]: '^6.0.8' } }), releasedAt: ago(20) } }
+  s.relock['node_modules/e2e-helper/node_modules/e2e-target'] = null
+  return s
+}

@@ -120,6 +120,29 @@ export function choiceSatisfied(current, choice, item, semver) {
   })
 }
 
+// A scoped override matches when it restates every selected consumer edge into the package and changes no other such edge,
+// except one that already resolves to an installation satisfying the restated requirement, which therefore stays put.
+// npm applies an override to the consumer's whole dependency subtree, so a dependency of the consumer that shares a
+// safe copy is restated too.
+export function overrideScopeMatches(scopeBefore, probe, item, choice) {
+  const selected = new Set(choice.affectedConsumers.map(key)), oldEdges = new Map(scopeBefore.edges.map(e => [key(e), e]))
+  const nodes = new Map(scopeBefore.nodes.map(n => [n.location, n]))
+  const affected = probe.edges.filter((e) => {
+    const old = oldEdges.get(key(e))
+    return old && nodes.get(old.to)?.name === item.package && e.effectiveSpec !== old.effectiveSpec
+  })
+  return affected.length > 0 && choice.affectedConsumers.every(e => affected.some(x => key(x) === key(e)))
+    && affected.every(e => selected.has(key(e)) || (e.valid && e.to === oldEdges.get(key(e)).to))
+}
+// npm keeps an ancestor copy that satisfies a restated requirement but will not dedupe a nearer copy that shadows it when
+// that copy has dependencies under a different override set, so the selected consumer stays on its invalid copy. These
+// are the copies a selected consumer still reaches through an invalid edge and nothing else reaches.
+export function shadowingCopies(after, choice) {
+  const selected = new Set(choice.affectedConsumers.map(key))
+  const stuck = new Set(after.edges.filter(e => selected.has(key(e)) && e.to !== null && e.valid === false).map(e => e.to))
+  return [...stuck].filter(location => after.edges.every(e => e.to !== location || selected.has(key(e)))).sort()
+}
+
 function mergeRule(base, route, name, version, nodes, rootEdges, semver) {
   const location = route[0], n = nodes.get(location), selector = `${n.name}@${n.version}`
   const old = base[selector]
@@ -259,7 +282,7 @@ export async function resolveRequest(request) {
       snapshots.push({ choiceIndex, graph: after, files: Object.fromEntries(await Promise.all(['package.json', 'package-lock.json'].map(async n => [n, (await readFile(path.join(request.root, n))).toString('base64')]))) })
       continue
     }
-    const manifest = JSON.parse(startFiles[0]), selected = new Set(choice.affectedConsumers.map(key))
+    const manifest = JSON.parse(startFiles[0])
     const scopeNodes = new Map(scopeBefore.nodes.map(n => [n.location, n])), scopeParents = new Map(), scopeRootEdges = scopeBefore.edges.filter(e => e.from === '')
     for (const e of scopeBefore.edges) {
       if (!scopeParents.has(e.to)) scopeParents.set(e.to, new Set())
@@ -294,12 +317,7 @@ export async function resolveRequest(request) {
         if (attempted.has(signature)) break
         attempted.add(signature)
         await writeFile(path.join(request.root, 'package.json'), JSON.stringify(mutation))
-        const probe = await load()
-        const affected = probe.edges.filter((e) => {
-          const old = scopeBefore.edges.find(x => key(x) === key(e))
-          return old && scopeNodes.get(old.to)?.name === request.item.package && e.effectiveSpec !== old.effectiveSpec
-        })
-        if (affected.length && affected.every(e => selected.has(key(e))) && choice.affectedConsumers.every(e => affected.some(x => key(x) === key(e)))) {
+        if (overrideScopeMatches(scopeBefore, await load(), request.item, choice)) {
           matched = true
           break
         }
@@ -314,6 +332,18 @@ export async function resolveRequest(request) {
     }
     await writeFile(path.join(request.root, 'package.json'), JSON.stringify(mutation))
     let arb = new Arborist(opts), tree = await arb.buildIdealTree()
+    const shadowing = shadowingCopies(graph(tree), choice)
+    if (shadowing.length) {
+      // Without the shadowing copies npm resolves the selected consumers again, here to the copy it chose to keep.
+      arb = new Arborist(opts)
+      const virtual = await arb.loadVirtual()
+      for (const location of shadowing) {
+        const node = virtual.inventory.get(location)
+        if (node) node.parent = null
+      }
+      arb.virtualTree = virtual
+      tree = await arb.buildIdealTree()
+    }
     await tree.meta.save()
     await writeFile(path.join(request.root, 'package.json'), finalManifest)
     arb = new Arborist(opts)
