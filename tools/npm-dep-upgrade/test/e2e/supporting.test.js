@@ -1,8 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { createProject } from './helpers/project.js'
 import { supporting, direct, ago } from './fixtures/catalog.js'
 import { plan, runUpgrade, assertSuccess, assertResolved } from './helpers/runner.js'
+
+test('within-range upgrades resolve supporting releases under the default seven-day cutoff', async (t) => {
+  const scenario = supporting()
+  const helpers = scenario.packages['e2e-helper']
+  helpers['3.0.3'] = { ...helpers['3.0.2'], manifest: { ...helpers['3.0.2'].manifest, version: '3.0.3' }, releasedAt: ago(1), seed: false }
+  const f = await createProject(scenario, {}, t)
+  delete f.env.npm_config_min_release_age
+  await writeFile(path.join(f.root, '.npmrc'), `registry=${f.registry.url}\n`)
+  const [row] = await plan(f)
+  const output = await assertSuccess(f, await runUpgrade(f, [row.id, '--format', 'json']), '6.0.12')
+  assert.ok(output.actions[0].supportingChanges.some(change => change.package === 'e2e-helper' && change.newVersion === '3.0.2'))
+})
 
 for (const multiple of [false, true]) test(`${multiple ? 'S02' : 'S01'} supporting helper major update`, async (t) => {
   const f = await createProject(supporting(multiple), {}, t), rows = await plan(f), row = rows.find(r => r.package === 'e2e-target' && r.resolution !== 'none')
