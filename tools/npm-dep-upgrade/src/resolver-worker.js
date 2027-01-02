@@ -235,7 +235,12 @@ export async function resolveRequest(request) {
   config.validate()
   if (!config.valid) throw new Error('Invalid npm resolver configuration')
   const opts = { ...config.flat, path: request.root, ignoreScripts: true, audit: false, fund: false, preferOnline: true }
-  if (request.enforceAge) opts.minReleaseAge = Math.max(7, Number(opts.minReleaseAge || 0))
+  const cutoff = releaseCutoff(config)
+  if (request.enforceAge) {
+    // Arborist accepts an absolute cutoff. Final verification requires it for every changed package.
+    opts.before = new Date(cutoff)
+    delete opts.minReleaseAgeExclude
+  }
   else {
     delete opts.before
     delete opts.minReleaseAge
@@ -257,7 +262,6 @@ export async function resolveRequest(request) {
       // ancestor lands on exactly that version. No overrides, no declaration edits.
       const restore = () => Promise.all(['package.json', 'package-lock.json'].map((n, i) => writeFile(path.join(request.root, n), startFiles[i])))
       const releasedAt = Date.parse(request.releaseTimes?.[`${choice.targetPackage}@${choice.targetVersion}`])
-      const cutoff = releaseCutoff(config)
       if (!Number.isFinite(releasedAt) || releasedAt > cutoff) throw new Error('Ancestor release is not old enough under the release-age policy')
       let after = graph(await landAncestor({ Arborist, opts, choice, releasedAt, cutoff, load }))
       try {

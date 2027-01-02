@@ -64,6 +64,7 @@ export async function verifyFinalSecurity(evidence, candidate, diff, context, ad
   const affecting = (name, version) => (advisories.get(name) || []).filter(a => semver.satisfies(version, a.range, { includePrerelease: true }))
   const root = context.projectRoot
   const now = Date.now(), cutoff = Math.min(now - (context.minAgeDays || 7) * DAY_MS, context.cutoffMs ?? Infinity)
+  const cutoffDate = new Date(cutoff).toISOString()
   for (const [name, versions] of diff.changedVersions) {
     for (const version of versions) {
       const found = affecting(name, version)
@@ -75,7 +76,8 @@ export async function verifyFinalSecurity(evidence, candidate, diff, context, ad
     const metadata = await catalog(root, name, context)
     for (const version of versions) {
       const stamp = normalizeTimestamp(metadata.releaseTimes.get(version))
-      if (!stamp || Date.parse(stamp) > cutoff) fail('RELEASE_AGE', 'verification', 'A resolved version has unverifiable or insufficient release age')
+      if (!stamp) fail('RELEASE_AGE', 'verification', `${name}@${version} has no verifiable publication timestamp (release-age cutoff ${cutoffDate})`)
+      if (Date.parse(stamp) > cutoff) fail('RELEASE_AGE', 'verification', `${name}@${version} was published at ${stamp}, after the release-age cutoff ${cutoffDate}`)
     }
   }
   const rows = await audit(root)
